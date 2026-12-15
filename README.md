@@ -3,7 +3,7 @@
 A free, offline screenplay editor for DOS, Windows and Apple Silicon Mac.
 This repository contains the application source and its English landing page.
 
-[Website](https://www.moviemaster.app/) · [All releases](https://github.com/Bubliska/movie-master/releases)
+[Website](https://www.moviemaster.app/) · [All releases](https://github.com/yeasenaryodepo/movie-master/releases)
 
 ## Download Movie Master
 

@@ -58,7 +58,7 @@ test('feedback: private email, moderation, replies, authorization, rate limit an
 
 test('downloads select the latest platform asset and safely fall back to releases', async () => {
   const originalFetch = globalThis.fetch;
-  const base = 'https://github.com/Bubliska/movie-master/releases/download/v9.9.9/';
+  const base = 'https://github.com/yeasenaryodepo/movie-master/releases/download/v9.9.9/';
   try {
     globalThis.fetch = async () => Response.json({ assets: ['Movie-Master-9.9.9-AppleSilicon.dmg', 'Movie-Master-9.9.9-DOS-Windows.zip', 'SHA256.txt'].map(name => ({ name, browser_download_url: base + name })) });
     for (const [platform, file] of [['mac', 'Movie-Master-9.9.9-AppleSilicon.dmg'], ['windows', 'Movie-Master-9.9.9-DOS-Windows.zip'], ['checksums', 'SHA256.txt']]) {
@@ -67,6 +67,6 @@ test('downloads select the latest platform asset and safely fall back to release
     }
     assert.equal((await download.fetch(new Request('https://moviemaster.test/api/download?platform=nope'))).status, 400);
     globalThis.fetch = async () => { throw new Error('API unavailable'); };
-    assert.equal((await download.fetch(new Request('https://moviemaster.test/api/download?platform=mac'))).headers.get('location'), 'https://github.com/Bubliska/movie-master/releases/latest');
+    assert.equal((await download.fetch(new Request('https://moviemaster.test/api/download?platform=mac'))).headers.get('location'), 'https://github.com/yeasenaryodepo/movie-master/releases/latest');
   } finally { globalThis.fetch = originalFetch; }
 });

@@ -53,7 +53,7 @@ for name in ['COPYING.txt', 'README.txt']:
 (resources/'LICENSES/DOSBOX-X-SOURCE.txt').write_text(
     'DOSBox-X 2026.10.01, commit b6abbd5, unmodified runtime. GPL v2 or later.\n'
     'Source: https://github.com/joncampbell123/dosbox-x/tree/b6abbd5\n'
-    'Source archive: https://github.com/Bubliska/movie-master/releases/download/v0.4.3/DOSBox-X-Source-b6abbd5.tar.gz\n'
+    'Source archive: https://github.com/yeasenaryodepo/movie-master/releases/download/v0.4.3/DOSBox-X-Source-b6abbd5.tar.gz\n'
     'Official binary: https://github.com/joncampbell123/dosbox-x/releases/tag/dosbox-x-v2026.10.01\n')
 shutil.copytree(release/'SRC', resources/'Sources/DOS')
 (resources/'Sources/Mac').mkdir(parents=True)
