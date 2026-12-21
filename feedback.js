@@ -7,9 +7,11 @@ const creatorDialog = document.querySelector('#creator-dialog');
 const creatorStatus = document.querySelector('#creator-status');
 const creatorList = document.querySelector('#creator-list');
 let creatorPassword = '';
+let creatorOffset = 0;
 
-async function feedbackRequest(options = {}, creator = false) {
-  const result = await fetch(`/api/feedback${creator ? '?admin=1' : ''}`, {
+async function feedbackRequest(options = {}, creator = false, offset = 0) {
+  const query = creator ? `?admin=1${offset ? `&offset=${offset}` : ''}` : '';
+  const result = await fetch(`/api/feedback${query}`, {
     ...options,
     headers: { 'Content-Type': 'application/json', ...(creator ? { Authorization: `Bearer ${creatorPassword}` } : {}) }
   });
@@ -72,7 +74,7 @@ async function manageComment(id, action, reply) {
 async function loadCreatorMessages() {
   const password = creatorPassword;
   if (!password || !creatorDialog.open) return;
-  const { comments } = await feedbackRequest({}, true);
+  const { comments, hasMore } = await feedbackRequest({}, true, creatorOffset);
   if (!creatorDialog.open || password !== creatorPassword) return;
   creatorList.replaceChildren();
   for (const comment of comments) {
@@ -116,8 +118,24 @@ async function loadCreatorMessages() {
     card.append(form);
     creatorList.append(card);
   }
+  if (creatorOffset > 0 || hasMore) {
+    const pager = element('li', 'comment-actions');
+    if (creatorOffset > 0) {
+      const newer = element('button', 'footer-link', '← Newer messages');
+      newer.type = 'button';
+      newer.addEventListener('click', () => { creatorOffset = Math.max(0, creatorOffset - 50); loadCreatorMessages(); });
+      pager.append(newer);
+    }
+    if (hasMore) {
+      const older = element('button', 'footer-link', 'Older messages →');
+      older.type = 'button';
+      older.addEventListener('click', () => { creatorOffset += 50; loadCreatorMessages(); });
+      pager.append(older);
+    }
+    creatorList.append(pager);
+  }
   document.querySelector('#creator-login').hidden = true;
-  creatorStatus.textContent = comments.length ? 'Latest 50 pending and 50 published messages.' : 'No messages yet.';
+  creatorStatus.textContent = comments.length ? `Showing messages (offset ${creatorOffset}).` : 'No messages yet.';
 }
 
 document.querySelector('#creator-button').addEventListener('click', () => creatorDialog.showModal());
@@ -125,12 +143,14 @@ document.querySelector('#creator-login').addEventListener('submit', async event 
   event.preventDefault();
   const button = event.target.querySelector('button'); button.disabled = true;
   creatorPassword = document.querySelector('#creator-password').value;
+  creatorOffset = 0;
   try { await loadCreatorMessages(); }
   catch (error) { creatorPassword = ''; creatorStatus.textContent = error.message; }
   finally { button.disabled = false; }
 });
 creatorDialog.addEventListener('close', () => {
   creatorPassword = '';
+  creatorOffset = 0;
   creatorList.replaceChildren();
   creatorStatus.textContent = '';
   document.querySelector('#creator-login').reset();

@@ -1,21 +1,21 @@
 [SDL2]
-hand_reset "key 21 host" 
-hand_reboot "key 5 host" 
+hand_reset 
+hand_reboot 
 hand_loadmap 
-hand_quickrun "key 20 host" 
-hand_shutdown "key 66 mod1" 
-hand_capmouse "key 67 mod1" 
-hand_capkeyboard "key 68 mod1" 
+hand_quickrun 
+hand_shutdown 
+hand_capmouse 
+hand_capkeyboard 
 hand_fastedit 
-hand_copyall "key 62 mod1" 
-hand_paste "key 63 mod1" 
+hand_copyall 
+hand_paste 
 hand_pasteend 
-hand_ejectpage "key 59 mod1" 
+hand_ejectpage 
 hand_printtext 
-hand_pause "key 72 host" 
+hand_pause 
 hand_pauseints 
-hand_gui "key 6 host" 
-hand_mapper "key 16 host" 
+hand_gui 
+hand_mapper 
 hand_fullscr "key 9 host" 
 hand_resetsize "key 42 host" 
 hand_dbcssbcs 
@@ -24,46 +24,46 @@ hand_incsize "key 82 host"
 hand_decsize "key 81 host" 
 hand_resetcolor 
 hand_pwrbutton 
-hand_togmenu "key 41 host" 
-hand_speedlock "key 53 host" 
-hand_speedlock2 "key 79 host" 
-hand_speednorm "key 80 host" 
-hand_speedup "key 48 host" 
-hand_slowdown "key 47 host" 
+hand_togmenu 
+hand_speedlock 
+hand_speedlock2 
+hand_speednorm 
+hand_speedup 
+hand_slowdown 
 hand_editcycles 
-hand_savestate "key 22 host" 
-hand_loadstate "key 15 host" 
+hand_savestate 
+hand_loadstate 
 hand_showstate 
-hand_prevslot "key 54 host" 
-hand_nextslot "key 55 host" 
+hand_prevslot 
+hand_nextslot 
 hand_decfskip 
 hand_incfskip 
 hand_aspratio 
 hand_fscaler 
-hand_recwave "key 26 host" 
+hand_recwave 
 hand_recmtwave 
 hand_caprawmidi 
 hand_caprawopl 
 hand_capnetrf 
-hand_video "key 12 host" 
+hand_video 
 hand_scrshot "key 19 host" 
 hand_rawscrshot "key 19 mod1 host" 
 hand_cycauto 
-hand_cycledown "key 45 host" 
-hand_cycleup "key 46 host" 
+hand_cycledown 
+hand_cycleup 
 hand_normal 
 hand_dynamic 
 hand_simple 
 hand_full 
-hand_volup "key 87 host" 
-hand_voldown "key 86 host" 
+hand_volup 
+hand_voldown 
 hand_recvolup 
 hand_recvoldown 
 hand_muteawe 
-hand_sendkey_mapper "key 76 host" 
-hand_swapimg "key 18 host" 
-hand_swapcd "key 7 host" 
-hand_debugger "key 69 mod2" 
+hand_sendkey_mapper 
+hand_swapimg 
+hand_swapcd 
+hand_debugger 
 hand_rescanall 
 key_f13 
 key_f14 

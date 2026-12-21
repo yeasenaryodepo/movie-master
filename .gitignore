@@ -11,6 +11,7 @@ __pycache__/
 *.BAK
 *.TMP
 *.OLD
+*.LCK
 public/
 MOVIEMST.EXE
 hosttest

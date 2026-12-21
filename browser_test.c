@@ -11,6 +11,7 @@ static Key queue[4096];
 static int queued, consumed;
 void screen_init(void){}
 void screen_done(void){}
+void screen_set_close_handler(void (*handler)(void)){(void)handler;}
 void cell(int x,int y,int ch,int attr){(void)x;(void)y;(void)ch;(void)attr;}
 void screen_clear(int attr){(void)attr;}
 void screen_flush(int x,int y){(void)x;(void)y;}
@@ -137,6 +138,35 @@ int main(void){
 #endif
     inline_names(other,hash);
     new_and_failed_import(other);
+    /* Hardening UI checks: .bak opens as untitled draft, no-op Backspace keeps redo, End on wrapped word stays on row, F8 marking clears. */
+    {char bakpath[512],longword[71];int i;
+        assert(path_join(bakpath,other,"rescue.bak"));
+        assert(save_doc(&s.d,oldfile,error));
+        {FILE *in=file_open(oldfile,"rb"),*out=file_open(bakpath,"wb");int ch;assert(in&&out);while((ch=fgetc(in))!=EOF)fputc(ch,out);fclose(in);fclose(out);}
+        saved_hash=doc_hash(&s.d);force_dirty=0;
+        key(K_F3);value(bakpath);open_file();done();
+        assert(!filename[0]&&dirty());
+        state_free(&s);history_clear(&history);layout_free(&layout);
+        doc_init(&s.d);rebuild();
+        handle((Key){K_CHAR,'A',0,0,0});last_edit-=10;handle((Key){K_CHAR,'B',0,0,0});
+        assert(history.un==2);
+        handle((Key){K_CHAR,'z',0,1,0});assert(history.un==1&&history.rn==1);
+        s.cur=(Pos){0,0};
+        for(i=0;i<40;i++)handle((Key){K_BACK,0,0,0,0});
+        assert(history.un==1&&history.rn==1);
+        handle((Key){K_CHAR,'y',0,1,0});assert(!strcmp(s.d.p[0].text,"AB"));
+        handle((Key){K_F8,0,0,0,0});handle((Key){K_LEFT,0,0,0,0});assert(marking&&s.selecting);
+        handle((Key){K_CHAR,'c',0,1,0});assert(!marking);
+        handle((Key){K_F8,0,0,0,0});handle((Key){K_LEFT,0,0,0,0});assert(marking);
+        handle((Key){K_CHAR,'x',0,1,0});assert(!marking);
+        memset(longword,'W',70);longword[70]=0;
+        free(s.d.p[0].text);s.d.p[0].text=dupstr(longword);s.cur=(Pos){0,5};rebuild();
+        assert(current_row()==0);
+        handle((Key){K_END,0,0,0,0});
+        assert(current_row()==0&&s.cur.o==59);
+        /* Turkish Q dotless 'ı' (141) with Ctrl triggers Ctrl+I Fountain import. */
+        key(K_ESC);handle((Key){K_CHAR,141,0,1,0});done();
+    }
     state_free(&s);history_clear(&history);layout_free(&layout);doc_free(&clipboard);
     puts("PASS: filename typing/editing, Enter/F5 Save, folder navigation, Save As, all exports, cancel, overwrite refusal, Open/Import, Find/Replace, title page, clipboard, scene move/duplicate/numbering, undo/redo, keyboard menus and help.");return 0;
 }

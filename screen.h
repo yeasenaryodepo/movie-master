@@ -4,6 +4,7 @@ enum { K_NONE=0,K_CHAR=256,K_LEFT,K_RIGHT,K_UP,K_DOWN,K_HOME,K_END,K_PGUP,K_PGDN
 typedef struct { int code,ch,shift,ctrl,alt; } Key;
 void screen_init(void);
 void screen_done(void);
+void screen_set_close_handler(void (*handler)(void));
 void cell(int x,int y,int ch,int attr);
 void screen_clear(int attr);
 void screen_flush(int x,int y);

@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <spawn.h>
@@ -28,63 +29,100 @@ static BOOL installFile(NSFileManager *files, NSString *source, NSString *destin
 }
 
 static BOOL validDOSPath(NSString *path) {
-    return [path rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"\"\r\n"]].location == NSNotFound;
+    return path.length > 0 && [path rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"\"\r\n"]].location == NSNotFound;
+}
+
+static void writeAtomicMessage(NSString *text, NSString *destination) {
+    NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+    [data writeToFile:destination options:NSDataWritingAtomic error:nil];
+}
+
+static void focusEditorProcess(pid_t editor) {
+    NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:editor];
+    if (app) [app activateWithOptions:0];
 }
 
 static int importHelper(NSString *bridge, NSURL *desktop, pid_t editor) {
     NSString *request = [bridge stringByAppendingPathComponent:@"REQUEST.TXT"];
+    NSString *cancelPath = [bridge stringByAppendingPathComponent:@"CANCEL.TXT"];
     NSString *response = [bridge stringByAppendingPathComponent:@"RESPONSE.TXT"];
+    NSString *imported = [bridge stringByAppendingPathComponent:@"IMPORT.FTN"];
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     __block NSOpenPanel *panel = nil;
     __block unsigned long active = 0;
-    [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) {
-            (void)timer;
-            if (getppid() != editor) { if (panel) [panel cancel:nil]; [[NSFileManager defaultManager] removeItemAtPath:[bridge stringByAppendingPathComponent:@"IMPORT.FTN"] error:nil]; [NSApp terminate:nil]; return; }
-            NSString *message = [NSString stringWithContentsOfFile:request encoding:NSUTF8StringEncoding error:nil];
-            char command = 0; unsigned long identifier = 0;
-            if (sscanf(message.UTF8String ?: "", "%c %lu", &command, &identifier) != 2) return;
-            if (command == 'C') {
-                [@"" writeToFile:request atomically:YES encoding:NSUTF8StringEncoding error:nil];
-                if (panel && identifier == active) [panel cancel:nil];
-                else if (!panel) [[NSString stringWithFormat:@"C %lu\n", identifier] writeToFile:response atomically:YES encoding:NSUTF8StringEncoding error:nil];
-                return;
+    NSTimer *timer = [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *t) {
+        (void)t;
+        NSFileManager *fm = [NSFileManager defaultManager];
+        if (getppid() != editor) {
+            if (panel) [panel cancel:nil];
+            [fm removeItemAtPath:imported error:nil];
+            [NSApp terminate:nil];
+            return;
+        }
+        NSString *cancelMsg = [NSString stringWithContentsOfFile:cancelPath encoding:NSUTF8StringEncoding error:nil];
+        if (cancelMsg && [cancelMsg containsString:@"\n"]) {
+            unsigned long cancelId = 0;
+            if (sscanf(cancelMsg.UTF8String, "C %lu", &cancelId) == 1) {
+                [fm removeItemAtPath:cancelPath error:nil];
+                if (panel && cancelId == active) [panel cancel:nil];
+                else if (!panel) writeAtomicMessage([NSString stringWithFormat:@"C %lu\n", cancelId], response);
             }
-            if (command != 'I' || panel) return;
-            [@"" writeToFile:request atomically:YES encoding:NSUTF8StringEncoding error:nil];
-            active = identifier;
-            panel = [NSOpenPanel openPanel];
-            panel.title = @"Import Fountain — Movie Master";
-            panel.message = @"Choose a Fountain screenplay. The original file will not be changed.";
-            panel.prompt = @"Import";
-            panel.directoryURL = desktop;
-            panel.canChooseDirectories = NO;
-            panel.allowsMultipleSelection = NO;
-            panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:@"fountain"],
-                [UTType typeWithFilenameExtension:@"ftn"], [UTType typeWithFilenameExtension:@"fou"], UTTypePlainText];
-            [NSApp activate];
-            [panel beginWithCompletionHandler:^(NSModalResponse result) {
-                char outcome = 'C'; NSError *readError = nil;
-                if (result == NSModalResponseOK) {
-                    NSNumber *size = nil;
-                    if ([panel.URL getResourceValue:&size forKey:NSURLFileSizeKey error:&readError] && size.unsignedLongLongValue <= 8ULL*1024*1024) {
-                        NSData *data = [NSData dataWithContentsOfURL:panel.URL options:NSDataReadingMappedIfSafe error:&readError];
-                        outcome = data && [data writeToFile:[bridge stringByAppendingPathComponent:@"IMPORT.FTN"] options:NSDataWritingAtomic error:&readError] ? 'O' : 'E';
-                    } else outcome = 'E';
-                    if (outcome == 'E') fail(@"Cannot read this Fountain file. Choose a readable file smaller than 8 MB.", readError);
-                }
-                [[NSString stringWithFormat:@"%c %lu\n", outcome, identifier] writeToFile:response atomically:YES encoding:NSUTF8StringEncoding error:nil];
-                panel = nil;
-            }];
+        }
+        if (panel) return;
+        NSString *message = [NSString stringWithContentsOfFile:request encoding:NSUTF8StringEncoding error:nil];
+        if (!message || ![message containsString:@"\n"]) return;
+        unsigned long identifier = 0;
+        if (sscanf(message.UTF8String, "I %lu", &identifier) != 1) return;
+        [fm removeItemAtPath:request error:nil];
+        active = identifier;
+        panel = [NSOpenPanel openPanel];
+        panel.title = @"Import Fountain — Movie Master";
+        panel.message = @"Choose a Fountain screenplay. The original file will not be changed.";
+        panel.prompt = @"Import";
+        panel.directoryURL = desktop;
+        panel.canChooseDirectories = NO;
+        panel.allowsMultipleSelection = NO;
+        NSMutableArray<UTType *> *types = [NSMutableArray array];
+        for (NSString *ext in @[@"fountain", @"ftn", @"fou"]) {
+            UTType *ut = [UTType typeWithFilenameExtension:ext];
+            if (ut) [types addObject:ut];
+        }
+        if (UTTypePlainText) [types addObject:UTTypePlainText];
+        if (types.count) panel.allowedContentTypes = types;
+        [NSApp activate];
+        [panel beginWithCompletionHandler:^(NSModalResponse result) {
+            char outcome = 'C';
+            NSError *readError = nil;
+            if (result == NSModalResponseOK && panel.URL) {
+                NSNumber *size = nil;
+                if ([panel.URL getResourceValue:&size forKey:NSURLFileSizeKey error:&readError] && size.unsignedLongLongValue <= 8ULL*1024*1024) {
+                    NSData *data = [NSData dataWithContentsOfURL:panel.URL options:NSDataReadingMappedIfSafe error:&readError];
+                    outcome = data && [data writeToFile:imported options:NSDataWritingAtomic error:&readError] ? 'O' : 'E';
+                } else outcome = 'E';
+                if (outcome == 'E') fail(@"Cannot read this Fountain file. Choose a readable file smaller than 8 MB.", readError);
+            }
+            writeAtomicMessage([NSString stringWithFormat:@"%c %lu\n", outcome, identifier], response);
+            panel = nil;
+            active = 0;
+            focusEditorProcess(editor);
+        }];
     }];
+    [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
     [NSApp run];
     return 0;
 }
 
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
-        if (argc == 5 && !strcmp(argv[1], "--import-helper"))
-            return importHelper([NSString stringWithUTF8String:argv[2]], [NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[3]]], (pid_t)strtol(argv[4], NULL, 10));
+        if (argc == 5 && !strcmp(argv[1], "--import-helper")) {
+            NSString *bridgeArg = [NSString stringWithUTF8String:argv[2]];
+            NSString *desktopArg = [NSString stringWithUTF8String:argv[3]];
+            char *end = NULL;
+            long pidVal = strtol(argv[4], &end, 10);
+            if (!bridgeArg.length || !desktopArg.length || !end || *end || pidVal <= 1) return 1;
+            return importHelper(bridgeArg, [NSURL fileURLWithPath:desktopArg isDirectory:YES], (pid_t)pidVal);
+        }
         NSFileManager *files = [NSFileManager defaultManager];
         NSError *error = nil;
         NSString *resources = [NSBundle mainBundle].resourcePath;
@@ -92,15 +130,24 @@ int main(int argc, const char *argv[]) {
         NSURL *support = [[files URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask] firstObject];
         NSURL *desktop = [[files URLsForDirectory:NSDesktopDirectory inDomains:NSUserDomainMask] firstObject];
         if (!resources || !support || !desktop) return fail(@"Cannot find the application or your document folders.", nil);
+        NSString *dosResources = [resources stringByAppendingPathComponent:@"DOS"];
+        for (NSString *name in @[@"MOVIEMST.EXE", @"CWSDPMI.EXE", @"FONT.TTF"]) {
+            if (![files isReadableFileAtPath:[dosResources stringByAppendingPathComponent:name]])
+                return fail(@"Movie Master's bundled DOS runtime files are missing or damaged. Reinstall the application.", nil);
+        }
         NSString *supportFolder = [[support URLByAppendingPathComponent:@"MovieMaster" isDirectory:YES] path];
         NSString *legacy = [[support URLByAppendingPathComponent:@"WRITER" isDirectory:YES] path];
         int lock = -1;
         if (![files fileExistsAtPath:supportFolder] && [files fileExistsAtPath:legacy]) {
             lock = open([legacy stringByAppendingPathComponent:@"session.lock"].fileSystemRepresentation, O_CREAT | O_RDWR, 0600);
-            if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0)
+            if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) {
+                if (lock >= 0) close(lock);
                 return fail(@"Close the previous Movie Master session before upgrading. Save your draft first.", nil);
-            if (![files moveItemAtPath:legacy toPath:supportFolder error:&error])
+            }
+            if (![files moveItemAtPath:legacy toPath:supportFolder error:&error]) {
+                close(lock);
                 return fail(@"Cannot migrate your previous session. Its files have been preserved.", error);
+            }
         }
         if (![files createDirectoryAtPath:supportFolder withIntermediateDirectories:YES attributes:nil error:&error])
             return fail(@"Cannot create Movie Master's settings folder.", error);
@@ -111,38 +158,30 @@ int main(int argc, const char *argv[]) {
             close(lock);
             return fail(@"Movie Master is already open. Return to its existing window before starting another session.", nil);
         }
-        /* The lock survives exec and is released when the session exits. */
+        /* The lock survives exec into DOSBox-X (but NOT the spawned import helper) and releases on exit. */
         NSString *dataFolder = [supportFolder stringByAppendingPathComponent:@"Session"];
         if (![files createDirectoryAtPath:dataFolder withIntermediateDirectories:YES attributes:nil error:&error])
             return fail(@"Cannot create Movie Master's recovery folder.", error);
-        NSString *runtimeFolder = [supportFolder stringByAppendingPathComponent:@"Runtime"];
-        if (![files createDirectoryAtPath:runtimeFolder withIntermediateDirectories:YES attributes:nil error:&error])
-            return fail(@"Cannot create Movie Master's runtime folder.", error);
         NSString *bridge = [supportFolder stringByAppendingPathComponent:@"Import"];
         if (![files createDirectoryAtPath:bridge withIntermediateDirectories:YES attributes:nil error:&error])
             return fail(@"Cannot create Movie Master's import folder.", error);
-        for (NSString *name in @[@"REQUEST.TXT", @"RESPONSE.TXT"])
-            if (![@"" writeToFile:[bridge stringByAppendingPathComponent:name] atomically:YES encoding:NSUTF8StringEncoding error:&error])
-                return fail(@"Cannot prepare the Mac file chooser.", error);
-        for (NSString *name in @[@"MOVIEMST.EXE", @"CWSDPMI.EXE", @"FONT.TTF"]) {
-            if (!installFile(files, [[resources stringByAppendingPathComponent:@"DOS"] stringByAppendingPathComponent:name],
-                             [runtimeFolder stringByAppendingPathComponent:name], &error))
-                return fail(@"Cannot install Movie Master's DOS runtime files.", error);
-        }
+        for (NSString *name in @[@"REQUEST.TXT", @"CANCEL.TXT", @"RESPONSE.TXT", @"IMPORT.FTN"])
+            [files removeItemAtPath:[bridge stringByAppendingPathComponent:name] error:nil];
         NSString *mapper = [supportFolder stringByAppendingPathComponent:@"MOVIEMST.MAP"];
         if (!installFile(files, [resources stringByAppendingPathComponent:@"MOVIEMST.MAP"], mapper, &error))
-            return fail(@"Cannot install the Turkish F keyboard profile.", error);
-        if (!validDOSPath(dataFolder) || !validDOSPath(desktop.path) || !validDOSPath(mapper) || !validDOSPath(runtimeFolder) || !validDOSPath(bridge) || !validDOSPath(NSHomeDirectory()))
+            return fail(@"Cannot install the keyboard profile.", error);
+        if (!validDOSPath(dataFolder) || !validDOSPath(desktop.path) || !validDOSPath(mapper) ||
+            !validDOSPath(dosResources) || !validDOSPath(bridge) || !validDOSPath(NSHomeDirectory()))
             return fail(@"Movie Master cannot use folder paths containing quotation marks or line breaks.", nil);
         NSString *config = [NSString stringWithFormat:
             @"[sdl]\nfullscreen=true\nfullresolution=desktop\nwindowresolution=original\n"
              "output=openglnb\nautolock=false\ntitlebar=Movie Master\nmapperfile_sdl2=%@\n"
              "[render]\naspect=false\nscaler=none\nglshader=none\n"
              "[dos]\nlfn=true\nkeyboardlayout=none\n"
-             "[dosbox]\nmemsize=32\nnocachedir=true\n[cpu]\ncycles=25000\n"
-             "[autoexec]\n@echo off\nchcp 857\nmount c \"%@\"\nmount d \"%@\"\nmount e \"%@\"\nmount f \"/Volumes\"\nmount r \"%@\"\nmount x \"%@\"\n"
+             "[dosbox]\nmemsize=64\nnocachedir=true\n[cpu]\ncycles=25000\n"
+             "[autoexec]\n@echo off\nchcp 857\nmount c \"%@\"\nmount d \"%@\"\nmount e \"%@\"\nmount f \"/Volumes\"\nmount r \"%@\" -ro\nmount x \"%@\"\n"
              "set PATH=R:\\;Z:\\\nset MMFONT=R:\\FONT.TTF\nset MMMAC=X:/\nc:\nR:\\MOVIEMST.EXE\nexit\n",
-             mapper, dataFolder, desktop.path, NSHomeDirectory(), runtimeFolder, bridge];
+             mapper, dataFolder, desktop.path, NSHomeDirectory(), dosResources, bridge];
         NSString *configPath = [supportFolder stringByAppendingPathComponent:@"MovieMaster.conf"];
         if (![config writeToFile:configPath atomically:YES encoding:NSUTF8StringEncoding error:&error])
             return fail(@"Cannot write Movie Master's display settings.", error);
@@ -152,9 +191,15 @@ int main(int argc, const char *argv[]) {
         if (log >= 0) { dup2(log, STDOUT_FILENO); dup2(log, STDERR_FILENO); close(log); }
         NSString *runtime = [executable stringByAppendingPathComponent:@"dosbox-x"];
         NSString *helper = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"Contents/Helpers/MovieMasterImport.app/Contents/MacOS/MovieMasterImport"];
-        char parent[32];snprintf(parent, sizeof(parent), "%ld", (long)getpid());
+        char parent[32];
+        snprintf(parent, sizeof(parent), "%ld", (long)getpid());
         char *helperArguments[] = {(char *)helper.fileSystemRepresentation, "--import-helper", (char *)bridge.fileSystemRepresentation, (char *)desktop.path.fileSystemRepresentation, parent, NULL};
-        pid_t helperPID;int result = posix_spawn(&helperPID, helper.fileSystemRepresentation, NULL, NULL, helperArguments, environ);
+        posix_spawn_file_actions_t actions;
+        posix_spawn_file_actions_init(&actions);
+        posix_spawn_file_actions_addclose(&actions, lock);
+        pid_t helperPID;
+        int result = posix_spawn(&helperPID, helper.fileSystemRepresentation, &actions, NULL, helperArguments, environ);
+        posix_spawn_file_actions_destroy(&actions);
         if (result) return fail([NSString stringWithFormat:@"Cannot start the Mac file chooser: %s", strerror(result)], nil);
         const char *arguments[] = {runtime.fileSystemRepresentation, "-conf", configPath.fileSystemRepresentation, "-noconsole", "-fastlaunch", NULL};
         execv(runtime.fileSystemRepresentation, (char *const *)arguments);

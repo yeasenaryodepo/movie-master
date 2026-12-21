@@ -170,6 +170,112 @@ static void keyboard_tests(void){
     keyboard_layout=KEY_FR;assert(upper857(from_unicode(0xe9))==from_unicode(0xc9));
     keyboard_layout=KEY_TR_F;keyboard_reset();
 }
+static int bytes_contain(const char *hay,size_t len,const char *needle){
+    size_t n=strlen(needle),i;
+    if(!n||n>len)return 0;
+    for(i=0;i+n<=len;i++)if(!memcmp(hay+i,needle,n))return 1;
+    return 0;
+}
+static void hardening_tests(void){
+    Doc d={0},roundtrip={0},loaded={0},clip={0};State s={0};History h={0};
+    char error[256],buf[256];int i,warnings;FILE *f;
+    /* CRIT-01: case-insensitive .bak/.tmp/.old targets must never overwrite backups. */
+    doc_init(&d);put(&d,SCENE,"INT. VAULT - NIGHT");
+    f=file_open("lower.bak","wb");assert(f);fputs("precious backup",f);fclose(f);
+    assert(!save_doc(&d,"lower.bak",error));
+    assert(!save_doc(&d,"lower.tmp",error));
+    assert(!save_doc(&d,"lower.old",error));
+    f=file_open("lower.bak","rb");assert(f&&fgets(buf,sizeof(buf),f)&&!strcmp(buf,"precious backup"));fclose(f);
+    file_remove("lower.bak");
+    /* HIGH-01: save_recovery heals over leftover KURTAR.TMP from interrupted autosaves. */
+    f=file_open("KURTAR.TMP","wb");assert(f);fputs("interrupted partial",f);fclose(f);
+    assert(save_recovery(&d,"KURTAR.SEN",error));
+    assert(path_type("KURTAR.TMP")<0);
+    assert(load_doc(&loaded,"KURTAR.SEN",error)&&doc_hash(&loaded)==doc_hash(&d));
+    file_remove("KURTAR.SEN");doc_free(&loaded);
+    /* LOW-01: DOS/Windows device names are rejected on both read and write paths. */
+    assert(reserved_device_name("C:/Desktop/con.sen")&&reserved_device_name("NUL")&&reserved_device_name("com0.txt")&&reserved_device_name("CON  .SEN"));
+    assert(!reserved_device_name("CONCEPT.SEN")&&!reserved_device_name("LPT10.SEN"));
+    assert(path_type("CON")==PATH_OTHER&&!file_open("CON","rb")&&!load_doc(&loaded,"CON",error));
+#ifndef __DJGPP__
+    /* MED-07: macOS APFS NFD decomposed Turkish filenames display cleanly without '?'. */
+    {char nfc[128],nfd_display[128];
+        assert(utf8_decode("Çağrı_İpek_ÖÜŞ.SEN",nfc,sizeof(nfc)));
+        path_display("C\xcc\xa7" "ag\xcc\x86" "r\xc4\xb1_I\xcc\x87" "pek_O\xcc\x88" "U\xcc\x88" "S\xcc\xa7.SEN",nfd_display,sizeof(nfd_display));
+        assert(!strcmp(nfc,nfd_display));}
+#endif
+    /* MED-05: reject U+FFFD undefined slots and normalize U+00AD soft hyphen to '-'. */
+    assert(from_unicode(0xfffd)==-1&&from_unicode(0x00ad)=='-');
+    /* CRIT-04 & MED-05: in-memory PDF export, long scene label clamping, and atomic font check. */
+    d.p[1].scene_id=scene_register(&d,1000000,999999);d.locked=d.numbering=1;
+    d.numbers[0].base=1000000000;
+    assert(export_pdf(&d,"CLAMP.PDF","FONT.TTF",error));
+    {long sz;char *pdf;f=file_open("CLAMP.PDF","rb");assert(f&&!fseek(f,0,SEEK_END)&&(sz=ftell(f))>1000&&!fseek(f,0,SEEK_SET));
+        pdf=mem((size_t)sz+1);assert(fread(pdf,1,(size_t)sz,f)==(size_t)sz);pdf[sz]=0;fclose(f);
+        assert(!bytes_contain(pdf,(size_t)sz,"Tm -")&&!bytes_contain(pdf,(size_t)sz,".-2 ")&&bytes_contain(pdf,(size_t)sz," 3.6 696 Tm ")&&bytes_contain(pdf,(size_t)sz,"%%EOF"));free(pdf);}
+    f=file_open("SAFE.PDF","wb");assert(f);fputs("keep existing pdf",f);fclose(f);
+    f=file_open("BADFONT.TTF","wb");assert(f);fputs("not a valid font",f);fclose(f);
+    assert(!export_pdf(&d,"SAFE.PDF","BADFONT.TTF",error));
+    f=file_open("SAFE.PDF","rb");assert(f&&fgets(buf,sizeof(buf),f)&&!strcmp(buf,"keep existing pdf"));fclose(f);
+    file_remove("CLAMP.PDF");file_remove("SAFE.PDF");file_remove("BADFONT.TTF");
+    doc_free(&d);
+    /* MED-06: exact History.bytes accounting after shrinking capacity + paste type preservation. */
+    doc_init(&s.d);
+    for(i=0;i<40;i++)assert(doc_insert(&s.d,s.d.n,ACTION,"Paragraph line for undo capacity test."));
+    while(s.d.n>5)doc_remove(&s.d,s.d.n-1);
+    for(i=0;i<36;i++){
+        int k;size_t sum=0;
+        checkpoint(&h,&s);assert(insert_text(&s,"x"));
+        for(k=0;k<h.un;k++)sum+=state_size(&h.undo[k]);
+        assert(h.bytes==sum);
+    }
+    assert(undo(&h,&s,0)&&undo(&h,&s,1));
+    {int k;size_t sum=0;for(k=0;k<h.un;k++)sum+=state_size(&h.undo[k]);assert(h.bytes==sum);}
+    history_clear(&h);assert(h.bytes==0);state_free(&s);
+    assert(doc_insert(&clip,0,SCENE,"INT. LAB - NIGHT"));
+    assert(doc_insert(&clip,1,CHARACTER,"ADA"));
+    assert(doc_insert(&clip,2,DIALOGUE,"Ready."));
+    doc_init(&s.d);assert(paste(&s,&clip));
+    assert(s.d.n==3&&s.d.p[0].type==SCENE&&!strcmp(s.d.p[0].text,"INT. LAB - NIGHT"));
+    state_free(&s);doc_free(&clip);
+    /* HIGH-06: lossless Fountain round-trip across special prefixes, comments, stars and Turkish cues. */
+    memset(&d,0,sizeof(d));
+    assert(utf8_decode("Çağrı *Şen*",d.author,sizeof(d.author)));
+    put(&d,SCENE,"(FLASHBACK) İÇ. EV - GECE");
+    put(&d,SCENE,"");
+    put(&d,SCENE,"INT. ROOM #12#");
+    put(&d,ACTION,"**a *b** ve /* yorum değil */ [[not değil]] C:\\_TEMP\\*.* İç. ses.");
+    put(&d,CHARACTER,"ADA ^");
+    put(&d,PAREN,"(fısıldayarak *şimdi*)");
+    put(&d,DIALOGUE,"#1 kural: sakın durma.");
+    put(&d,CHARACTER,"MERT");
+    put(&d,DIALOGUE,"= sıfır şans.");
+    put(&d,CHARACTER,"ADA");
+    put(&d,DIALOGUE,"(iç çeker) Biliyorum.");
+    put(&d,CHARACTER,"DOKTOR");
+    put(&d,DIALOGUE,"İç. kanama devam ediyor.");
+    put(&d,TRANSITION,"");
+    put(&d,TRANSITION,"KESME <");
+    assert(export_text(&d,"TORTURE.FTN",1,error));
+    assert(import_fountain(&roundtrip,"TORTURE.FTN",error,&warnings));
+    assert(doc_hash(&roundtrip)==doc_hash(&d));
+    file_remove("TORTURE.FTN");doc_free(&d);doc_free(&roundtrip);
+    /* Unclosed PAREN must never swallow subsequent DIALOGUE paragraphs on round-trip. */
+    memset(&d,0,sizeof(d));
+    put(&d,CHARACTER,"ADA");put(&d,PAREN,"(yarım parantez");put(&d,DIALOGUE,"Tam diyalog.");
+    assert(export_text(&d,"PAREN.FTN",1,error)&&import_fountain(&roundtrip,"PAREN.FTN",error,&warnings));
+    assert(roundtrip.n==3&&roundtrip.p[1].type==PAREN&&roundtrip.p[2].type==DIALOGUE&&!strcmp(roundtrip.p[2].text,"Tam diyalog."));
+    file_remove("PAREN.FTN");doc_free(&d);doc_free(&roundtrip);
+    /* HIGH-06: unforced scene-like prefixes inside dialogue/wrapped action require a blank line. */
+    f=file_open("NOBLANK.FTN","wb");assert(f);
+    fputs("DOCTOR\nInt. bleeding is severe.\nEst. two hours left.\n\nThey march toward the fort,\nest. 1923, at dusk.\n",f);
+    fclose(f);
+    assert(import_fountain(&roundtrip,"NOBLANK.FTN",error,&warnings));
+    assert(roundtrip.n==3&&roundtrip.p[0].type==CHARACTER&&roundtrip.p[1].type==DIALOGUE&&roundtrip.p[2].type==ACTION);
+    assert(!strcmp(roundtrip.p[1].text,"Int. bleeding is severe. Est. two hours left."));
+    file_remove("NOBLANK.FTN");doc_free(&roundtrip);
+}
+
 int selftest(void){
     State s={0};History h={0};Doc clip={0},loaded={0};Layout l;char text[256],err[256],*utf;unsigned long before;int i;
     keyboard_tests();doc_init(&s.d);
@@ -193,7 +299,7 @@ int selftest(void){
     layout_build(&s.d,&l);assert(l.pages>5);for(i=0;i<l.n;i++){assert(l.r[i].line>=0&&l.r[i].line<54);assert(l.r[i].end-l.r[i].start<=60);if(i)assert(l.r[i].page>=l.r[i-1].page);}layout_free(&l);
     assert(export_text(&s.d,"TEST.TXT",0,err));assert(export_text(&s.d,"TEST.FTN",1,err));assert(export_pdf(&s.d,"TEST.PDF","FONT.TTF",err));
     {Doc roundtrip={0};int warnings;assert(import_fountain(&roundtrip,"TEST.FTN",err,&warnings));assert(doc_hash(&roundtrip)==doc_hash(&s.d));doc_free(&roundtrip);}
-    fountain_tests();case_tests();destination_tests();numbering_tests();
+    fountain_tests();case_tests();destination_tests();numbering_tests();hardening_tests();
     {FILE *f=file_open("TEST.OK","w");assert(f);fputs("PASS: encoding, F keyboard, editing, undo/redo, clipboard, scenes, safe save/load, pagination, TXT/Fountain/PDF\n",f);fclose(f);}
     state_free(&s);history_clear(&h);doc_free(&clip);doc_free(&loaded);puts("All Movie Master core tests passed.");return 0;
 }
