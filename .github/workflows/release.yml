@@ -1,0 +1,244 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.4.6)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run native Clang ASan/UBSan and Node tests
+        run: |
+          mkdir -p build/test build/browser
+          clang -std=c99 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined core.c keyboard.c scenes.c pdf.c files.c fountain.c screen.c main.c tests.c -o build/hosttest
+          cp FONT.TTF build/test/
+          (cd build/test && ../hosttest /TEST)
+          clang -std=c99 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined core.c keyboard.c scenes.c pdf.c files.c fountain.c tests.c browser_test.c -o build/browser-test
+          cp FONT.TTF build/browser/
+          (cd build/browser && ../browser-test)
+          rm -rf build
+          node --test web_test.mjs
+
+      - name: Prepare Zig 0.14.1, DOSBox-X 2026.10.01 and DJGPP 2.05
+        run: |
+          mkdir -p "$RUNNER_TEMP/tc/djgpp"
+          cd "$RUNNER_TEMP/tc"
+          curl -fsSL -o zig.tar.xz "https://ziglang.org/download/0.14.1/zig-aarch64-macos-0.14.1.tar.xz"
+          tar -xf zig.tar.xz
+          curl -fsSL -o dosbox-x.zip "https://github.com/joncampbell123/dosbox-x/releases/download/dosbox-x-v2026.10.01/dosbox-x-macosx-arm64-2026.10.01.zip"
+          unzip -q dosbox-x.zip -d dosbox-x-dist
+          for pkg in "v2/djdev205.zip" "v2gnu/bnu2351b.zip" "v2gnu/gcc930b.zip" "v2misc/csdpmi7b.zip"; do
+            f=$(basename "$pkg")
+            curl -fsSL -o "djgpp/$f" "https://www.delorie.com/pub/djgpp/current/$pkg"
+            unzip -q -o "djgpp/$f" -d djgpp/root
+          done
+
+      - name: Build DOS, Windows 32/64, Apple Silicon DMG and Source archives
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          VER="${TAG#v}"
+          ROOT="$PWD"
+          WORK="$RUNNER_TEMP/pkg"
+          TC="$RUNNER_TEMP/tc"
+          ZIG="$TC/zig-aarch64-macos-0.14.1/zig"
+          DBX_APP="$TC/dosbox-x-dist/dosbox-x-sdl2/dosbox-x.app"
+          DBX="$DBX_APP/Contents/MacOS/dosbox-x"
+          DJ="$TC/djgpp/root"
+
+          mkdir -p "$WORK/dos/src" "$WORK/dos/test" "$WORK/dos/brow" "$WORK/out"
+          cp *.c *.h BUILD.RSP FONT.TTF CWSDPMI.EXE "$WORK/dos/src/"
+          cp FONT.TTF CWSDPMI.EXE "$WORK/dos/test/"
+          cp FONT.TTF CWSDPMI.EXE "$WORK/dos/brow/"
+
+          python3 - "$DJ" "$WORK/dos" <<'PY'
+          import sys
+          from pathlib import Path
+          dj, db = sys.argv[1], sys.argv[2]
+          Path(db, "src/BROW.RSP").write_text("-std=gnu99 -O2 -Wall -Wextra -Werror core.c keyboard.c scenes.c pdf.c files.c fountain.c tests.c browser_test.c -o BROWTEST.EXE\n")
+          Path(db, "build.conf").write_text(f"""[sdl]
+          output=surface
+          autolock=false
+          [dos]
+          lfn=true
+          [dosbox]
+          memsize=128
+          nocachedir=true
+          [cpu]
+          core=dynamic
+          cycles=max
+          [autoexec]
+          mount d "{dj}"
+          mount w "{db}"
+          set DJGPP=D:\\DJGPP.ENV
+          set PATH=D:\\BIN;Z:\\
+          w:
+          cd \\src
+          redir -o W:\\GCC1.LOG -eo gcc @BUILD.RSP
+          if errorlevel 1 goto done
+          redir -o W:\\GCC2.LOG -eo gcc @BROW.RSP
+          if errorlevel 1 goto done
+          copy MOVIEMST.EXE W:\\test\\MOVIEMST.EXE
+          copy BROWTEST.EXE W:\\brow\\BROWTEST.EXE
+          cd \\test
+          redir -o W:\\TEST1.LOG -eo MOVIEMST.EXE /TEST
+          cd \\brow
+          redir -o W:\\TEST2.LOG -eo BROWTEST.EXE
+          :done
+          exit
+          """)
+          PY
+
+          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$DBX" -conf "$WORK/dos/build.conf" -noconsole -fastlaunch -nopromptfolder
+          cat "$WORK/dos/GCC1.LOG" "$WORK/dos/GCC2.LOG" "$WORK/dos/TEST1.LOG" "$WORK/dos/TEST2.LOG"
+          test -f "$WORK/dos/src/MOVIEMST.EXE"
+          test -f "$WORK/dos/test/TEST.OK"
+          grep -q "PASS:" "$WORK/dos/TEST2.LOG"
+
+          REL="$WORK/portable/Movie-Master-$VER"
+          mkdir -p "$REL/DOS" "$REL/WIN32" "$REL/WIN64" "$REL/SRC" "$REL/LICENSES"
+
+          "$ZIG" cc -target x86_64-windows-gnu -std=c99 -O2 -s -Wall -Wextra -Werror core.c keyboard.c scenes.c pdf.c files.c fountain.c screen.c main.c tests.c -luser32 -lshell32 -o "$REL/WIN64/MOVIEMST.EXE"
+          "$ZIG" cc -target x86-windows-gnu -std=c99 -O2 -s -Wall -Wextra -Werror core.c keyboard.c scenes.c pdf.c files.c fountain.c screen.c main.c tests.c -luser32 -lshell32 -o "$REL/WIN32/MOVIEMST.EXE"
+
+          cp "$WORK/dos/src/MOVIEMST.EXE" CWSDPMI.EXE FONT.TTF "$REL/DOS/"
+          cp FONT.TTF "$REL/WIN32/"
+          cp FONT.TTF "$REL/WIN64/"
+
+          python3 - "$ROOT" "$REL" "$VER" <<'PY'
+          import hashlib, shutil, sys
+          from pathlib import Path
+          root, rel, ver = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+
+          sample_ftn = (
+              "Title: First Light\nAuthor: WRITER Example\n\nINT. ROOM - NIGHT\n\n"
+              "A lamp lights the desk.\n\nADA\n(quietly)\nMerhaba dünya.\n\n>CUT TO:\n\n"
+              "EXT. STREET - DAWN\n\nÇağrı steps into the morning light.\n"
+          )
+          sample_sen = (
+              "MOVIEMASTER 1\nT\tSON IŞIK\nY\tÖrnek senaryo\n0\tİÇ. ÇALIŞMA ODASI - GECE\n"
+              "1\tMasanın üzerinde eski bir lamba yanar. Dışarıda yağmur başlamıştır. Çağrı bir sayfayı çevirir.\n"
+              "2\tÇAĞRI\n4\t(fısıldayarak)\n3\tBir sahneyle başlarız. Sonrasını yazarız.\n"
+              "1\tDefterini açar. Kalem kâğıda değer.\n5\tKESME:\n0\tDIŞ. SOKAK - ŞAFAK\n"
+              "1\tYağmur dinmiştir. Güneş ıslak kaldırımları aydınlatır.\n2\tİPEK\n3\tGüzel. Şimdi devam edelim.\n"
+          )
+          (rel/"DOS/SAMPLE.FTN").write_text(sample_ftn, encoding="utf-8")
+          for sub in ["DOS", "WIN32", "WIN64"]:
+              (rel/sub/"SAMPLE.SEN").write_text(sample_sen, encoding="utf-8")
+
+          (rel/"START.BAT").write_bytes(
+              b'@echo off\r\nif "%OS%"=="Windows_NT" goto windows\r\ncd DOS\r\nMOVIEMST.EXE\r\ngoto end\r\n'
+              b':windows\r\ncd /d "%~dp0"\r\nif "%PROCESSOR_ARCHITECTURE%"=="x86" goto win32\r\ncd WIN64\r\n'
+              b'MOVIEMST.EXE\r\ngoto end\r\n:win32\r\ncd WIN32\r\nMOVIEMST.EXE\r\n:end\r\n'
+          )
+          (rel/"DOSBOX.CONF").write_text(
+              "[sdl]\nfullscreen=true\nfullresolution=desktop\noutput=openglnb\ntitlebar=Movie Master\n"
+              "[render]\naspect=false\nscaler=none\n[dos]\nlfn=true\nkeyboardlayout=none\n"
+              "[dosbox]\nnocachedir=true\nmemsize=64\n[cpu]\ncycles=25000\n[autoexec]\n@echo off\n"
+              "chcp 857\nmount c .\\DOS\nset MMFONT=C:\\FONT.TTF\nc:\nMOVIEMST.EXE\nexit\n",
+              encoding="utf-8"
+          )
+          (rel/"CHANGES.txt").write_text(
+              f"Movie Master {ver}\n\n"
+              "- Atomic disk persistence (fsync/_commit) for SEN saves, recovery, exports and settings.\n"
+              "- Self-healing KURTAR.SEN recovery chain and case-insensitive .bak protection.\n"
+              "- Mask DJGPP SIGINT/SIGQUIT shortcuts, add Windows close recovery and safe DOSBox-X keymap.\n"
+              "- In-memory PDF stream builder (fixes non-admin Windows PDF export) and lossless Fountain round-trips.\n"
+              "- Isolate Mac session lock descriptor, race-free import cancel bridge, read-only DOS bundle mount and NFD filename display.\n"
+              "- Exact undo memory accounting, no-op undo protection, Backspace grouping and Turkish Q Ctrl+I support.\n",
+              encoding="utf-8"
+          )
+          (rel/"README.txt").write_text(
+              f"Movie Master {ver} beta\n\n"
+              "Windows: extract this entire ZIP and run START.BAT. DOS: run DOS/MOVIEMST.EXE\n"
+              "alongside CWSDPMI.EXE and FONT.TTF. MOVIEMST is the DOS-compatible short name.\n"
+              "Mac: download the separate Apple Silicon DMG from moviemaster.app.\n\n"
+              "F9/Esc: menus. F10: Save. Tab: change element. Alt+H: Quick Start.\n"
+              "First Save, Save As and every export: type a name, then press Enter to save.\n"
+              "Tab switches Name/Files; arrows browse folders; F3 accepts a path; F5 saves here.\n"
+              "Long names and spaces work with LFN support (including the Mac runtime);\n"
+              "plain DOS drives use 8.3 file names. Mac Fountain import opens the macOS file\n"
+              "chooser at Desktop; Unicode filenames are supported. Originals are unchanged.\n\n"
+              "Settings: System, US, UK, Dvorak, Turkish Q/F, Spanish, French, German,\n"
+              "Italian, Portuguese and Brazilian Portuguese. AltGr: Right Alt/Right Option.\n"
+              "Scenes > Lock Scene Numbers preserves labels. Inserted scenes use 11A, 11B.\n\n"
+              "Source and licenses are included. Mac beta is ad-hoc signed, not notarized.\n\n"
+              "https://www.moviemaster.app/\n"
+              "https://github.com/yeasenaryodepo/movie-master\n",
+              encoding="utf-8"
+          )
+          shutil.copy2(root/"LICENSE", rel/"LICENSE.txt")
+          shutil.copy2(root/"THIRD-PARTY.txt", rel/"THIRD-PARTY.txt")
+          shutil.copy2(root/"MOVIEMST.MAP", rel/"MOVIEMST.MAP")
+          lic_map = {
+              "LICENSE-COPYING": "COPYING", "LICENSE-COPYING.DJ": "COPYING.DJ",
+              "LICENSE-COPYING.LIB": "COPYING.LIB", "LICENSE-CWSDPMI.TXT": "CWSDPMI.TXT",
+              "LICENSE-MINGW.TXT": "MINGW.TXT", "LICENSE-OFL.TXT": "OFL.TXT"
+          }
+          for src_name, dst_name in lic_map.items():
+              shutil.copy2(root/src_name, rel/"LICENSES"/dst_name)
+          src_files = [
+              "BUILD.RSP", "LICENSE", "README.md", "THIRD-PARTY.txt", "browser_test.c",
+              "build_mac.py", "core.c", "encoding.h", "files.c", "fontdata.h", "fountain.c",
+              "keyboard.c", "launcher.m", "main.c", "moviemst.h", "pdf.c", "scenes.c",
+              "screen.c", "screen.h", "tests.c"
+          ]
+          for name in src_files:
+              shutil.copy2(root/name, rel/"SRC"/name)
+
+          lines = []
+          for item in sorted(rel.rglob("*")):
+              if item.is_file() and item.name != "SHA256.txt":
+                  rel_path = item.relative_to(rel).as_posix()
+                  digest = hashlib.sha256(item.read_bytes()).hexdigest()
+                  lines.append(f"{digest}  {rel_path}")
+          (rel/"SHA256.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          PY
+
+          (cd "$WORK/portable" && zip -qr "$WORK/out/Movie-Master-$VER-DOS-Windows.zip" "Movie-Master-$VER")
+
+          python3 build_mac.py --runtime "$DBX_APP" --release "$REL" --output "$WORK/mac-stage" --dmg "$WORK/out/Movie-Master-$VER-AppleSilicon.dmg"
+
+          git archive --format=zip --prefix="Movie-Master-$VER-Source/" -o "$WORK/out/Movie-Master-$VER-Source.zip" HEAD
+
+          (cd "$WORK/out" && shasum -a 256 "Movie-Master-$VER-AppleSilicon.dmg" "Movie-Master-$VER-DOS-Windows.zip" "Movie-Master-$VER-Source.zip" > SHA256.txt && cat SHA256.txt)
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          VER="${TAG#v}"
+          NOTES="$RUNNER_TEMP/notes.md"
+          cat > "$NOTES" <<EOF
+          Atomic disk persistence (\`fsync\`/\`_commit\`), self-healing crash recovery (\`KURTAR.SEN\`), in-memory Windows PDF export, lossless Fountain round-trips, isolated Mac session locking and hardened web moderation security.
+
+          - **Zero data loss & recovery:** Enforce disk flush/commit across SEN saves, exports, recovery and settings; block case-insensitive \`.bak\` overwrites; self-heal interrupted \`KURTAR.TMP\`/\`.OLD\` autosaves; archive recovery drafts safely on \`New\`; mask DJGPP \`SIGINT\`/\`SIGQUIT\` shortcuts and remove destructive DOSBox-X hotkeys (\`Ctrl+F9\`).
+          - **Exports & editor fixes:** Replace \`tmpfile()\` in PDF export with an in-memory stream builder so non-admin Windows exports succeed; preserve special prefixes, emphasis and comments across Fountain export/import round-trips; keep exact undo byte accounting, group Backspace edits, preserve pasted element types on blank lines, support Turkish Q \`Ctrl+I\`, and normalize macOS decomposed (NFD) Turkish filenames.
+          - **Mac wrapper & web hardening:** Close \`session.lock\` across the spawned import helper, separate atomic \`REQUEST.TXT\`/\`CANCEL.TXT\` IPC, mount bundled DOS runtime read-only, hide internal DOS drives in the browser, add creator sign-in brute-force lockout, pagination and strict CSP/anti-clickjacking headers.
+
+          Downloads: Apple Silicon/macOS 15+ DMG; DOS/Windows 32-bit and 64-bit ZIP; full source ZIP. Verify files using \`SHA256.txt\`.
+
+          The Mac beta is ad-hoc signed and is not Apple-notarized. First-launch instructions: https://www.moviemaster.app/credits.html#mac-install
+          EOF
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$RUNNER_TEMP/pkg/out/"* --clobber
+            gh release edit "$TAG" --title "Movie Master $VER" --notes-file "$NOTES"
+          else
+            gh release create "$TAG" "$RUNNER_TEMP/pkg/out/"* --title "Movie Master $VER" --notes-file "$NOTES"
+          fi

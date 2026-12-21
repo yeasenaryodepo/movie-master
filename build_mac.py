@@ -82,7 +82,7 @@ info = {
     'CFBundleExecutable': 'MovieMaster', 'CFBundleIdentifier': 'app.moviemaster.mac',
     'CFBundleName': 'Movie Master', 'CFBundleDisplayName': 'Movie Master',
     'CFBundlePackageType': 'APPL', 'CFBundleInfoDictionaryVersion': '6.0',
-    'CFBundleShortVersionString': '0.4.5', 'CFBundleVersion': '5',
+    'CFBundleShortVersionString': '0.4.6', 'CFBundleVersion': '6',
     'CFBundleIconFile': 'MovieMaster.icns', 'LSMinimumSystemVersion': '15.0',
     'LSApplicationCategoryType': 'public.app-category.productivity',
     'NSHighResolutionCapable': True, 'NSPrincipalClass': 'NSApplication',
@@ -96,7 +96,7 @@ shutil.copy2(app/'Contents/Info.plist', resources/'Sources/Mac/Info.plist')
 (app/'Contents/PkgInfo').write_bytes(b'APPL????')
 os.symlink('/Applications', stage/'Applications')
 (stage/'READ ME.txt').write_text(
-    'Movie Master 0.4.5 — Apple Silicon, macOS 15 or later\n\n'
+    'Movie Master 0.4.6 — Apple Silicon, macOS 15 or later\n\n'
     'Drag Movie Master.app to Applications. DOSBox-X is included.\n'
     'The beta is ad-hoc signed and is not Apple-notarized.\n\n'
     'F9/Esc: menus. Alt+H: help. F10: Save. The first Save asks for a folder.\n'
@@ -123,7 +123,7 @@ for target in [helper_app, app/'Contents/MacOS/dosbox-x', app/'Contents/MacOS/Mo
 subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
 
 (stage/'build-info.json').write_text(json.dumps({
-    'version': '0.4.5', 'architecture': 'arm64', 'minimum_macos': '15.0',
+    'version': '0.4.6', 'architecture': 'arm64', 'minimum_macos': '15.0',
     'dosbox_version': runtime_version,
     'dos_sha256': hashlib.sha256((resources/'DOS/MOVIEMST.EXE').read_bytes()).hexdigest(),
     'dosbox_sha256': hashlib.sha256((app/'Contents/MacOS/dosbox-x').read_bytes()).hexdigest(),

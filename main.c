@@ -434,7 +434,7 @@ static void output(int kind){
     notice(err);strcpy(status,"F9: Menu | F10: Save");
 }
 static void help(void){
-    draw();box(2,3,76,19,"Movie Master 0.4.5 - Quick Start");
+    draw();box(2,3,76,19,"Movie Master 0.4.6 - Quick Start");
     text(5,5,"F1 Slug  F2 Action  F3 Character  F4 Parenthetical",0x70);
     text(5,6,"F5 Dialog  F6 Transition  F7 Insert/Overwrite  F8 Select",0x70);
     text(5,8,"F9 / Esc: menus. F10 / Ctrl+S: save. Alt+X: exit.",0x70);
@@ -641,5 +641,5 @@ int main(int argc,char **argv){
             last_recovery=now;
         }
     }
-    screen_done();state_free(&s);history_clear(&history);doc_free(&clipboard);layout_free(&layout);puts("Movie Master 0.4.5 - Happy writing.");return 0;
+    screen_done();state_free(&s);history_clear(&history);doc_free(&clipboard);layout_free(&layout);puts("Movie Master 0.4.6 - Happy writing.");return 0;
 }
